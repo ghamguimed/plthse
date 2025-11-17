@@ -1,0 +1,79 @@
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: hse_db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hse}
+      POSTGRES_USER: ${POSTGRES_USER:-hse_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-supersecret}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hse_user}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hse_api
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hse_user}:${POSTGRES_PASSWORD:-supersecret}@db:5432/${POSTGRES_DB:-hse}
+      JWT_SECRET: ${JWT_SECRET:-change_me_in_production}
+      JWT_ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: 30
+      REFRESH_TOKEN_EXPIRE_DAYS: 7
+      FILE_STORAGE_DIR: /data/storage
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - ./:/workspace:ro  # Montage en lecture seule de la racine pour accéder aux fichiers Excel
+      - file_storage:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: hse_web
+    environment:
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+      # Pour les appels depuis le navigateur, utiliser localhost
+      # Pour les appels depuis le serveur Next.js, utiliser le nom du service
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      - api
+    command: npm run dev
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: hse_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@hse.com
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    depends_on:
+      - db
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+volumes:
+  postgres_data:
+  file_storage:
+  pgadmin_data:
+
